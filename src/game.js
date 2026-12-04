@@ -112,11 +112,11 @@ export class Game {
     this.canvas = canvas;
     this.sfx = new Sfx();
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setClearColor(0x06101c, 1);
+    this.renderer.setClearColor(0x02040c, 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x06101c);
+    this.scene.background = new THREE.Color(0x02040c);
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.08, 220);
     this.camera.position.set(0, 26, 8);
     this.quality = 'high';
@@ -410,12 +410,14 @@ export class Game {
           side = normalize(side);
           vec3 up = normalize(cross(side, cam));
           float ang = atan(dot(dir, up), dot(dir, side));
-          float beam = pow(abs(sin(ang * 6.0 + uTime * 0.12)), 5.0);
-          float beam2 = pow(abs(sin(ang * 13.0 - uTime * 0.05)), 12.0);
           float back = clamp(-dot(dir, cam), 0.0, 1.0);
-          float sideAmt = 1.0 - abs(dot(dir, cam));
-          vec3 col = mix(vec3(0.012, 0.035, 0.09), vec3(0.07, 0.22, 0.55), back * 0.95 + sideAmt * 0.4);
-          col += vec3(0.45, 0.78, 1.0) * (beam * 0.42 + beam2 * 0.7) * (0.28 + back);
+          float ray = pow(abs(sin(ang * 11.0 + uTime * 0.08)), 28.0);
+          ray += 0.65 * pow(abs(sin(ang * 11.0 + 0.22)), 48.0);
+          vec3 col = vec3(0.004, 0.012, 0.03);
+          col += vec3(0.015, 0.05, 0.12) * pow(back, 2.2);
+          col += vec3(0.25, 0.55, 1.0) * ray * pow(back, 0.55) * 0.42;
+          float edge = pow(clamp(dot(dir, cam), 0.0, 1.0), 0.8);
+          col *= 1.0 - edge * 0.92;
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -633,7 +635,7 @@ export class Game {
     this.readSticks();
     this.readInput();
     for (const p of this.players) if (p.active && !p.down) this.updatePlayer(p, dt);
-    for (const p of this.players) if (p.active && !p.down) this.flexImpulse(p.pos, 26 * dt, 1.9);
+    for (const p of this.players) if (p.active && !p.down) this.flexImpulse(p.pos, 4.5 * dt, 4.2);
     for (const p of this.players) if (p.active && !p.down) this.updateDrone(p, dt);
     if (this.zone) this.updateZone(dt);
     if (!this.attract) this.updateRelics(dt);
@@ -871,7 +873,7 @@ export class Game {
     }
     p.kick.addScaledVector(p.aim, -4.6);
     if (p.kick.lengthSq() > 81) p.kick.setLength(9);
-    this.flexImpulse(p.pos, 8, 2.4);
+    this.flexImpulse(p.pos, 1.6, 4.6);
     this.sfx.shoot();
     this.burst(p.pos, 0xcff8ff, 2, 1.2);
   }
@@ -1740,7 +1742,7 @@ export class Game {
       : (e.geoms || 0);
     this.dropGeoms(e.pos, gems);
     this.burst(e.pos, e.color || 0xffffff, e.boss ? 26 : 9, e.boss ? 7 : 3.5);
-    this.flexImpulse(e.pos, e.boss ? 16 : 9, e.boss ? 4.2 : 2.8);
+    this.flexImpulse(e.pos, e.boss ? 3.2 : 2.1, e.boss ? 6.5 : 5.2);
     if (e.boss || e.score >= 100) this.sfx.boom(true);
     else this.sfx.boom(false);
     if (player && !this.rules.hardcore && e.score) player.super = Math.min(100, player.super + 1.1);
@@ -2126,7 +2128,7 @@ export class Game {
     mesh.visible = e.alive;
     const base = (mesh.userData.baseScale || 1) * (e.child ? 0.62 : 1) * (e.hit > 0 ? 1.25 : 1);
     mesh.scale.setScalar(base);
-    this.align(mesh, e.pos.clone().addScaledVector(e.normal, 0.16), e.normal, e.heading);
+    this.align(mesh, e.pos.clone().addScaledVector(e.normal, 0.28), e.normal, e.heading);
     if (mesh.userData.spin) {
       mesh.userData.ang = (mesh.userData.ang || 0) + mesh.userData.spin * dt;
       mesh.rotateY(mesh.userData.ang);
@@ -2142,7 +2144,7 @@ export class Game {
     const blink = p.invuln > 0 && p.shield <= 0 && Math.sin(this.time * 38) > 0;
     p.mesh.visible = !p.down && !blink;
     p.shieldMesh.visible = p.shield > 0;
-    this.align(p.mesh, p.pos.clone().addScaledVector(p.normal, 0.18), p.normal, p.aim);
+    this.align(p.mesh, p.pos.clone().addScaledVector(p.normal, 0.32), p.normal, p.aim);
     if (p.index === 0) {
       if (!this.attract && !p.down) {
         this.reticle.visible = true;
@@ -2164,7 +2166,7 @@ export class Game {
 
   syncInstances() {
     this.writeInstances(this.bulletMesh, this.bullets, (b, dummy) => {
-      dummy.position.copy(b.pos).addScaledVector(b.normal, 0.12);
+      dummy.position.copy(b.pos).addScaledVector(b.normal, 0.24);
       dummy.up.copy(b.normal);
       dummy.lookAt(b.pos.x + b.heading.x, b.pos.y + b.heading.y, b.pos.z + b.heading.z);
       dummy.scale.set(1, 1, b.reflected ? 1.4 : 1);
@@ -2290,10 +2292,39 @@ export class Game {
   attachFlex(geo) {
     geo.computeVertexNormals();
     const pos = geo.attributes.position;
-    geo.userData.rest = new Float32Array(pos.array);
+    const n = pos.count;
+    const rest = new Float32Array(pos.array);
+    geo.userData.rest = rest;
     geo.userData.restN = new Float32Array(geo.attributes.normal.array);
-    geo.userData.flex = new Float32Array(pos.count);
-    geo.userData.flexV = new Float32Array(pos.count);
+    geo.userData.flex = new Float32Array(n);
+    geo.userData.flexV = new Float32Array(n);
+    geo.userData.flexTmp = new Float32Array(n);
+    let spacing = 1;
+    for (let j = 1; j < n; j += 1) {
+      const dx = rest[j * 3] - rest[0];
+      const dy = rest[j * 3 + 1] - rest[1];
+      const dz = rest[j * 3 + 2] - rest[2];
+      const d = Math.hypot(dx, dy, dz);
+      if (d > 1e-3 && d < spacing) spacing = d;
+    }
+    const r2 = (spacing * 1.9) * (spacing * 1.9);
+    const neighbors = new Array(n);
+    for (let i = 0; i < n; i += 1) neighbors[i] = [];
+    for (let i = 0; i < n; i += 1) {
+      const ax = rest[i * 3];
+      const ay = rest[i * 3 + 1];
+      const az = rest[i * 3 + 2];
+      for (let j = i + 1; j < n; j += 1) {
+        if (neighbors[i].length >= 8 && neighbors[j].length >= 8) continue;
+        const dx = rest[j * 3] - ax;
+        const dy = rest[j * 3 + 1] - ay;
+        const dz = rest[j * 3 + 2] - az;
+        if (dx * dx + dy * dy + dz * dz > r2) continue;
+        if (neighbors[i].length < 8) neighbors[i].push(j);
+        if (neighbors[j].length < 8) neighbors[j].push(i);
+      }
+    }
+    geo.userData.neighbors = neighbors;
   }
 
   flexImpulse(point, power, radius) {
@@ -2310,8 +2341,9 @@ export class Game {
       const dz = rest[i3 + 2] - point.z;
       const d2 = dx * dx + dy * dy + dz * dz;
       if (d2 >= r2) continue;
-      const fall = 1 - Math.sqrt(d2) / radius;
-      vel[i] += power * fall * fall;
+      const t = 1 - Math.sqrt(d2) / radius;
+      const fall = t * t * (3 - 2 * t);
+      vel[i] += power * fall;
     }
   }
 
@@ -2340,13 +2372,28 @@ export class Game {
     const restN = ud.restN;
     const flex = ud.flex;
     const vel = ud.flexV;
-    const k = 42;
-    const damp = 8.2;
+    const k = 26;
+    const damp = 14;
     for (let i = 0; i < flex.length; i += 1) {
       vel[i] += (-k * flex[i] - damp * vel[i]) * step;
       flex[i] += vel[i] * step;
-      if (flex[i] > 1.45) flex[i] = 1.45;
-      else if (flex[i] < -0.85) flex[i] = -0.85;
+    }
+    const tmp = ud.flexTmp;
+    const neighbors = ud.neighbors;
+    if (neighbors) {
+      for (let pass = 0; pass < 2; pass += 1) {
+        for (let i = 0; i < flex.length; i += 1) {
+          const nb = neighbors[i];
+          let sum = flex[i];
+          for (let j = 0; j < nb.length; j += 1) sum += flex[nb[j]];
+          tmp[i] = sum / (nb.length + 1);
+        }
+        flex.set(tmp);
+      }
+    }
+    for (let i = 0; i < flex.length; i += 1) {
+      if (flex[i] > 0.22) flex[i] = 0.22;
+      else if (flex[i] < -0.04) flex[i] = -0.04;
       const i3 = i * 3;
       pos.array[i3] = rest[i3] + restN[i3] * flex[i];
       pos.array[i3 + 1] = rest[i3 + 1] + restN[i3 + 1] * flex[i];

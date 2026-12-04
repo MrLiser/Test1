@@ -363,7 +363,7 @@ export function randomSurfacePoint(surface, target, rng = Math.random) {
 
 export function buildSurfaceGeometry(surface) {
   if (surface.type === 'cube') {
-    const geo = new THREE.BoxGeometry(surface.sx * 2, surface.sy * 2, surface.sz * 2, 8, 6, 8);
+    const geo = new THREE.BoxGeometry(surface.sx * 2, surface.sy * 2, surface.sz * 2, 18, 14, 18);
     geo.userData.kind = 'cube';
     return geo;
   }
@@ -397,8 +397,8 @@ function parametric(surface) {
     case 'arena':
     case 'wave':
       return {
-        nu: 48,
-        nv: 32,
+        nu: 72,
+        nv: 48,
         sample(u, v, out) {
           const x = (u * 2 - 1) * surface.hx;
           const z = (v * 2 - 1) * surface.hz;
