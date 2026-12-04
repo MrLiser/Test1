@@ -59,11 +59,11 @@ void main() {
   float minor = lineGrid(vUv * uMinor);
   float major = lineGrid(vUv * uMajor);
   vec3 V = normalize(uCam - vW);
-  float fres = pow(1.0 - clamp(abs(dot(normalize(vN), V)), 0.0, 1.0), 1.7);
-  vec3 col = uBase;
-  col += uLine * minor * 0.32;
-  col += uLine * major * 0.62;
-  col += uLine * fres * 0.28;
+  float fres = pow(1.0 - clamp(abs(dot(normalize(vN), V)), 0.0, 1.0), 1.35);
+  vec3 col = uBase * 0.45;
+  col += uLine * minor * 0.5;
+  col += uLine * major * 0.85;
+  col += vec3(0.28, 0.62, 1.0) * fres * 0.48;
   float paint = texture2D(uPaint, vUv).r;
   col = mix(col, vec3(0.82, 0.12, 0.62), paint * uPaintAmt);
   gl_FragColor = vec4(col, 1.0);
@@ -123,7 +123,7 @@ export class Game {
     this.useBloom = true;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.16, 0.72);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.42, 0.18, 0.68);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -219,6 +219,22 @@ export class Game {
       new THREE.LineBasicMaterial({ color: 0xd7f4ff, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending }),
     );
     this.scene.add(this.laserLines);
+    this.ripples = [];
+    this.shards = [];
+    const shardGeo = new THREE.BufferGeometry();
+    shardGeo.setAttribute('position', new THREE.Float32BufferAttribute([
+      0, 0.85, 0, -0.5, -0.42, 0, 0.5, -0.42, 0,
+    ], 3));
+    for (let i = 0; i < 28; i += 1) {
+      const mesh = new THREE.Mesh(shardGeo, new THREE.MeshBasicMaterial({
+        color: 0xd8f7ff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending,
+        depthWrite: false, side: THREE.DoubleSide,
+      }));
+      mesh.visible = false;
+      mesh.frustumCulled = false;
+      this.scene.add(mesh);
+      this.shards.push(mesh);
+    }
 
     this.keys = new Set();
     this.superQueued = new Set();
@@ -411,13 +427,18 @@ export class Game {
           vec3 up = normalize(cross(side, cam));
           float ang = atan(dot(dir, up), dot(dir, side));
           float back = clamp(-dot(dir, cam), 0.0, 1.0);
-          float ray = pow(abs(sin(ang * 11.0 + uTime * 0.08)), 28.0);
-          ray += 0.65 * pow(abs(sin(ang * 11.0 + 0.22)), 48.0);
-          vec3 col = vec3(0.004, 0.012, 0.03);
-          col += vec3(0.015, 0.05, 0.12) * pow(back, 2.2);
-          col += vec3(0.25, 0.55, 1.0) * ray * pow(back, 0.55) * 0.42;
-          float edge = pow(clamp(dot(dir, cam), 0.0, 1.0), 0.8);
-          col *= 1.0 - edge * 0.92;
+          float beam = pow(abs(cos(ang * 9.0 + uTime * 0.05)), 7.0);
+          beam += 0.45 * pow(abs(cos(ang * 18.0 - 0.4)), 16.0);
+          vec3 col = mix(vec3(0.0, 0.05, 0.18), vec3(0.04, 0.28, 0.82), pow(back, 0.55));
+          col += vec3(0.62, 0.88, 1.0) * beam * (0.25 + back) * 0.7;
+          vec2 gv = vec2(dot(dir, side), dot(dir, up)) * 4.2;
+          vec2 id = floor(gv);
+          vec2 f = fract(gv) - 0.5;
+          float h = fract(sin(dot(id, vec2(27.13, 91.7))) * 43758.5453);
+          vec2 o = vec2(fract(h * 17.1), fract(h * 9.3)) - 0.5;
+          float rad = 0.06 + h * 0.2;
+          float blob = smoothstep(rad, rad * 0.15, length(f - o * 0.55));
+          col += vec3(0.45, 0.75, 1.0) * blob * (0.12 + 0.35 * back) * (0.35 + h);
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -446,7 +467,7 @@ export class Game {
     this.start({
       id: 'attract',
       name: '吸引模式',
-      surface: { type: 'sphere', R: 8.3, camera: 13 },
+      surface: { type: 'sphere', R: 8.3, camera: 9.2 },
       time: 0,
       lives: 5,
       relics: false,
@@ -579,6 +600,8 @@ export class Game {
     this.particles.length = 0;
     this.trails.length = 0;
     this.lasers.length = 0;
+    this.ripples.length = 0;
+    for (const shard of this.shards) shard.visible = false;
     this.rings.length = 0;
     this.floaters.length = 0;
     this.relicGroups.clear();
@@ -654,6 +677,7 @@ export class Game {
     this.collide();
     this.updateParticles(dt);
     this.updateRings(dt);
+    this.updateShards(dt);
     this.tickLasers(dt);
     this.checkObjective();
     this.shake = Math.max(0, this.shake - dt * 1.4);
@@ -860,20 +884,21 @@ export class Game {
     } else {
       this.spawnBullet({
         pos: p.pos, normal: p.normal, heading: p.aim, speed: 36, life: 0.62,
-        radius: 0.16, damage: 1, color: 0xcff8ff, friendly: true, owner: p,
+        radius: 0.16, damage: 1, color: 0xfff6c8, friendly: true, owner: p, stretch: 6.2,
       });
       this.spawnBullet({
         pos: p.pos, normal: p.normal, heading: this.spread(p, 0.1), speed: 27, life: 0.42,
-        radius: 0.14, damage: 1, color: 0xcff8ff, friendly: true, owner: p,
+        radius: 0.14, damage: 1, color: 0xffe29a, friendly: true, owner: p, stretch: 4.2,
       });
       this.spawnBullet({
         pos: p.pos, normal: p.normal, heading: this.spread(p, -0.1), speed: 27, life: 0.42,
-        radius: 0.14, damage: 1, color: 0xcff8ff, friendly: true, owner: p,
+        radius: 0.14, damage: 1, color: 0xffe29a, friendly: true, owner: p, stretch: 4.2,
       });
     }
     p.kick.addScaledVector(p.aim, -4.6);
     if (p.kick.lengthSq() > 81) p.kick.setLength(9);
     this.flexImpulse(p.pos, 1.6, 4.6);
+    this.addRipple(p.pos, 0.1, 11, 0.75);
     this.sfx.shoot();
     this.burst(p.pos, 0xcff8ff, 2, 1.2);
   }
@@ -902,6 +927,7 @@ export class Game {
     b.owner = spec.owner || null;
     b.reflected = !!spec.reflected;
     b.steer = spec.steer || 0;
+    b.stretch = spec.stretch || 1;
     this.bullets.push(b);
     return b;
   }
@@ -1743,6 +1769,9 @@ export class Game {
     this.dropGeoms(e.pos, gems);
     this.burst(e.pos, e.color || 0xffffff, e.boss ? 26 : 9, e.boss ? 7 : 3.5);
     this.flexImpulse(e.pos, e.boss ? 3.2 : 2.1, e.boss ? 6.5 : 5.2);
+    this.addRipple(e.pos, e.boss ? 0.24 : 0.15, 13, 1.15);
+    this.spawnShards(e.pos, e.normal, e.boss ? 14 : 8, e.color || 0xd8f7ff);
+    this.spawnRing(e.pos, e.normal, 0xc8f4ff, e.boss ? 7 : 2.8);
     if (e.boss || e.score >= 100) this.sfx.boom(true);
     else this.sfx.boom(false);
     if (player && !this.rules.hardcore && e.score) player.super = Math.min(100, player.super + 1.1);
@@ -2169,7 +2198,8 @@ export class Game {
       dummy.position.copy(b.pos).addScaledVector(b.normal, 0.24);
       dummy.up.copy(b.normal);
       dummy.lookAt(b.pos.x + b.heading.x, b.pos.y + b.heading.y, b.pos.z + b.heading.z);
-      dummy.scale.set(1, 1, b.reflected ? 1.4 : 1);
+      const stretch = b.stretch || (b.reflected ? 1.8 : 1);
+      dummy.scale.set(stretch > 2 ? 0.45 : 1, stretch > 2 ? 0.45 : 1, stretch);
       this.color.setHex(b.color || 0xffffff);
     });
     this.writeInstances(this.geomMesh, this.geoms, (g, dummy) => {
@@ -2327,6 +2357,76 @@ export class Game {
     geo.userData.neighbors = neighbors;
   }
 
+  addRipple(point, amp, speed, width) {
+    if (!point) return;
+    this.ripples.push({
+      pos: point.clone(), age: 0, amp, speed, width,
+    });
+    if (this.ripples.length > 10) this.ripples.shift();
+  }
+
+  rippleAt(point) {
+    let wave = 0;
+    for (let i = this.ripples.length - 1; i >= 0; i -= 1) {
+      const rip = this.ripples[i];
+      const radius = rip.age * rip.speed;
+      const dx = point.x - rip.pos.x;
+      const dy = point.y - rip.pos.y;
+      const dz = point.z - rip.pos.z;
+      const dist = Math.hypot(dx, dy, dz);
+      const fade = Math.exp(-rip.age * 1.7);
+      const d = dist - radius;
+      const w = Math.exp(-(d * d) / (rip.width * rip.width));
+      wave += rip.amp * fade * w;
+    }
+    if (wave > 0.26) return 0.26;
+    if (wave < -0.05) return -0.05;
+    return wave;
+  }
+
+  spawnShards(pos, normal, count, color) {
+    const nrm = normal && normal.lengthSq() > 1e-6 ? normal : this._up;
+    let left = count;
+    for (const mesh of this.shards) {
+      if (left <= 0) break;
+      if (mesh.visible) continue;
+      left -= 1;
+      mesh.visible = true;
+      mesh.material.color.setHex(color);
+      mesh.material.opacity = 1;
+      mesh.position.copy(pos).addScaledVector(nrm, 0.35);
+      mesh.scale.setScalar(0.4 + Math.random() * 0.8);
+      mesh.lookAt(pos.x + nrm.x, pos.y + nrm.y, pos.z + nrm.z);
+      mesh.rotateZ(Math.random() * 6);
+      const side = this._side.crossVectors(nrm, this._up);
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      side.normalize();
+      const up = this._axis.crossVectors(nrm, side);
+      mesh.userData.vel = new THREE.Vector3()
+        .addScaledVector(side, (Math.random() - 0.5) * 9)
+        .addScaledVector(up, (Math.random() - 0.5) * 9)
+        .addScaledVector(nrm, 1.5 + Math.random() * 3);
+      mesh.userData.life = 0.28 + Math.random() * 0.22;
+      mesh.userData.max = mesh.userData.life;
+    }
+  }
+
+  updateShards(dt) {
+    for (const rip of this.ripples) rip.age += dt;
+    this.ripples = this.ripples.filter((rip) => rip.age < 1.25);
+    for (const mesh of this.shards) {
+      if (!mesh.visible) continue;
+      mesh.userData.life -= dt;
+      if (mesh.userData.life <= 0) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.position.addScaledVector(mesh.userData.vel, dt);
+      mesh.scale.multiplyScalar(1 + dt * 3.2);
+      mesh.material.opacity = Math.max(0, mesh.userData.life / mesh.userData.max);
+    }
+  }
+
   flexImpulse(point, power, radius) {
     const geo = this.field?.geometry;
     const ud = geo?.userData;
@@ -2395,9 +2495,11 @@ export class Game {
       if (flex[i] > 0.22) flex[i] = 0.22;
       else if (flex[i] < -0.04) flex[i] = -0.04;
       const i3 = i * 3;
-      pos.array[i3] = rest[i3] + restN[i3] * flex[i];
-      pos.array[i3 + 1] = rest[i3 + 1] + restN[i3 + 1] * flex[i];
-      pos.array[i3 + 2] = rest[i3 + 2] + restN[i3 + 2] * flex[i];
+      this._flexP.set(rest[i3], rest[i3 + 1], rest[i3 + 2]);
+      const lift = flex[i] + this.rippleAt(this._flexP);
+      pos.array[i3] = rest[i3] + restN[i3] * lift;
+      pos.array[i3 + 1] = rest[i3 + 1] + restN[i3 + 1] * lift;
+      pos.array[i3 + 2] = rest[i3 + 2] + restN[i3 + 2] * lift;
     }
     pos.needsUpdate = true;
     geo.computeVertexNormals();

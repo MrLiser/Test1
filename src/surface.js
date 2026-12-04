@@ -39,7 +39,7 @@ export function createSurface(spec = {}) {
 
 function defaultCamera(type) {
   switch (type) {
-    case 'sphere': return 12.5;
+    case 'sphere': return 8.2;
     case 'ellipsoid': return 14;
     case 'cylinder': return 13.5;
     case 'capsule': return 14;
