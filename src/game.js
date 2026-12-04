@@ -525,6 +525,9 @@ export class Game {
       p.boost = 0;
       p.fireCd = 0;
       p.fireHeld = false;
+      p.botAiming = false;
+      p.aimStick = false;
+      p.kick.set(0, 0, 0);
       p.snipeCd = 0.4;
       p.droneAngle = p.index;
       p.mesh.visible = p.active;
@@ -726,7 +729,9 @@ export class Game {
 
   updatePlayer(p, dt) {
     tangentBasis(p.normal, p.screenUp, p.screenRight);
-    if ((this.bot && p.index === 0) || this.attract) this.botThink(p);
+    const autoAim = (this.bot && p.index === 0) || this.attract;
+    if (autoAim) this.botThink(p);
+    else p.botAiming = false;
     const mag = Math.hypot(p.ix, p.iy);
     const scale = mag > 1 ? 1 / mag : 1;
     const ix = p.ix * scale;
@@ -762,7 +767,8 @@ export class Game {
     this._aimWant.projectOnPlane(p.normal);
     if (this._aimWant.lengthSq() < 1e-6) this._aimWant.copy(p.screenUp);
     this._aimWant.normalize();
-    this.steerAim(p, this._aimWant, dt);
+    if (autoAim) this.steerAim(p, this._aimWant, dt);
+    else p.aim.copy(this._aimWant);
     if (p.invuln > 0) p.invuln -= dt;
     if (p.shield > 0) p.shield -= dt;
     if (p.boost > 0) p.boost -= dt;
