@@ -237,6 +237,8 @@ export class Game {
     this._n0 = new THREE.Vector3();
     this._move = new THREE.Vector3();
     this._camDesired = new THREE.Vector3();
+    this._camUp = new THREE.Vector3(0, 0, -1);
+    this._nCam = new THREE.Vector3(0, 1, 0);
     this._focus = new THREE.Vector3();
     this._best = new THREE.Vector3();
 
@@ -510,6 +512,7 @@ export class Game {
     } : null;
     this.kingRing.visible = !!this.zone;
     this.reticle.visible = !this.attract;
+    this.updateCamera(true);
     this.refreshView();
   }
 
@@ -2002,7 +2005,7 @@ export class Game {
     this.syncInstances();
     this.syncLasers();
     this.syncRings();
-    this.updateCamera(dt);
+    this.updateCamera();
   }
 
   syncEnemy(e, dt) {
@@ -2148,26 +2151,48 @@ export class Game {
     }
   }
 
-  updateCamera() {
+  updateCamera(snap = false) {
+    snap = snap === true;
     const active = this.players.filter((p) => p.active && !p.down);
     const focusP = active[0] || this.players[0];
     if (!focusP) return;
-    if (active.length >= 2) {
-      this._focus.copy(active[0].pos).lerp(active[1].pos, 0.5);
-      projectPoint(this.surface, this._focus, this._focus);
-    } else this._focus.copy(focusP.pos);
-    const normal = this.surface.result.normal;
-    const up = focusP.screenUp;
-    let dist = this.surface.cameraDistance;
-    if (active.length >= 2) dist += Math.min(18, active[0].pos.distanceTo(active[1].pos) * 0.55);
-    this._camDesired.copy(this._focus).addScaledVector(normal, dist).addScaledVector(up, -dist * 0.04);
+    const dist = this.surface.cameraDistance || 16;
+    if (this.attract) {
+      const reach = dist + (this.surface.R || 8);
+      const a = this.time * 0.12;
+      this._focus.set(0, 0, 0);
+      this._camDesired.set(Math.sin(a) * reach * 0.22, reach, Math.cos(a) * reach * 0.22);
+      this._camUp.set(0, 0, -1);
+    } else {
+      this._focus.copy(focusP.pos);
+      this._nCam.copy(focusP.normal);
+      let extra = 0;
+      if (active.length >= 2) {
+        this._to.copy(active[1].pos).sub(focusP.pos).projectOnPlane(focusP.normal);
+        const span = this._to.length();
+        if (span > 0.2) {
+          this._focus.addScaledVector(this._to, Math.min(0.4, 5 / span));
+          projectPoint(this.surface, this._focus, this._focus);
+          if (this.surface.result.normal.dot(focusP.normal) > 0.5) this._nCam.copy(this.surface.result.normal);
+          else this._focus.copy(focusP.pos);
+        }
+        extra = Math.min(8, span * 0.3);
+      }
+      this._camUp.copy(focusP.screenUp).projectOnPlane(this._nCam);
+      if (this._camUp.lengthSq() < 1e-6) this._camUp.set(0, 0, -1).projectOnPlane(this._nCam);
+      if (this._camUp.lengthSq() < 1e-6) this._camUp.set(1, 0, 0);
+      this._camUp.normalize();
+      this._camDesired.copy(this._focus).addScaledVector(this._nCam, dist + extra).addScaledVector(this._camUp, -(dist + extra) * 0.04);
+    }
     if (this.shake > 0) {
       this._camDesired.x += (Math.random() - 0.5) * this.shake * 0.45;
       this._camDesired.y += (Math.random() - 0.5) * this.shake * 0.45;
       this._camDesired.z += (Math.random() - 0.5) * this.shake * 0.45;
     }
-    this.camera.position.lerp(this._camDesired, 0.18);
-    this.camera.up.copy(up);
+    const gap = this.camera.position.distanceTo(this._camDesired);
+    if (snap || gap > dist * 0.85) this.camera.position.copy(this._camDesired);
+    else this.camera.position.lerp(this._camDesired, 0.18);
+    this.camera.up.copy(this._camUp);
     this.camera.lookAt(this._focus);
     if (this.zone) {
       this.kingRing.visible = true;
