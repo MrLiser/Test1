@@ -24,27 +24,27 @@ function spin(group, speed) {
   return group;
 }
 
+function arrowGeo(nose, wing, tail) {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, nose);
+  shape.lineTo(wing, tail);
+  shape.lineTo(0, tail * 0.35);
+  shape.lineTo(-wing, tail);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.05, bevelEnabled: false });
+  geo.rotateX(Math.PI / 2);
+  return geo;
+}
+
 export function makeShip() {
   const g = new THREE.Group();
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 0.62);
-  shape.lineTo(0.42, -0.28);
-  shape.lineTo(0.16, -0.1);
-  shape.lineTo(0.24, -0.48);
-  shape.lineTo(-0.24, -0.48);
-  shape.lineTo(-0.16, -0.1);
-  shape.lineTo(-0.42, -0.28);
-  shape.closePath();
-  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.1, bevelEnabled: false });
-  geo.rotateX(Math.PI / 2);
-  geo.translate(0, 0.05, 0);
-  const body = new THREE.Mesh(geo, mat(0xd9ffff));
+  const body = new THREE.Mesh(arrowGeo(1.7, 0.72, -0.85), mat(0xdff6ff));
+  body.position.y = 0.02;
   g.add(body);
-  const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.1, 0), mat(0x49f0ff));
-  core.position.z = 0.05;
-  g.add(core);
+  const tip = new THREE.Mesh(arrowGeo(1.85, 0.2, 0.55), mat(0xf4ffff));
+  tip.position.y = 0.06;
+  g.add(tip);
   g.userData.spin = 0;
-  g.scale.setScalar(1.25);
   return g;
 }
 

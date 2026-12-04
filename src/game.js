@@ -122,7 +122,7 @@ export class Game {
     this.useBloom = true;
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.55, 0.32, 0.55);
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.38, 0.16, 0.72);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
 
@@ -240,6 +240,7 @@ export class Game {
     this._camUp = new THREE.Vector3(0, 0, -1);
     this._nCam = new THREE.Vector3(0, 1, 0);
     this._focus = new THREE.Vector3();
+    this._aimWant = new THREE.Vector3();
     this._best = new THREE.Vector3();
 
     this.enemies = [];
@@ -692,17 +693,16 @@ export class Game {
     transportVector(this._n0, this.surface.result.normal, p.aim);
     p.normal.copy(this.surface.result.normal);
     tangentBasis(p.normal, p.screenUp, p.screenRight);
-    if (p.botAiming) {
-      p.aim.copy(p.botAim);
-      p.aim.projectOnPlane(p.normal).normalize();
-    } else if (p.aimStick) {
+    this._aimWant.copy(p.aim);
+    if (p.botAiming) this._aimWant.copy(p.botAim);
+    else if (p.aimStick) {
       const am = Math.hypot(p.ax, p.ay) || 1;
-      p.aim.copy(p.screenRight).multiplyScalar(p.ax / am).addScaledVector(p.screenUp, p.ay / am);
-      p.aim.projectOnPlane(p.normal).normalize();
-    } else if (p.index === 0) {
-      this.aimFromPointer(p);
-    }
-    if (p.aim.lengthSq() < 1e-6) p.aim.copy(p.screenUp);
+      this._aimWant.copy(p.screenRight).multiplyScalar(p.ax / am).addScaledVector(p.screenUp, p.ay / am);
+    } else if (p.index === 0) this.aimFromPointer(p, this._aimWant);
+    this._aimWant.projectOnPlane(p.normal);
+    if (this._aimWant.lengthSq() < 1e-6) this._aimWant.copy(p.screenUp);
+    this._aimWant.normalize();
+    this.steerAim(p, this._aimWant, dt);
     if (p.invuln > 0) p.invuln -= dt;
     if (p.shield > 0) p.shield -= dt;
     if (p.boost > 0) p.boost -= dt;
@@ -747,16 +747,31 @@ export class Game {
     if (p.super >= 100 && dist < 3.4) p.superEdge = true;
   }
 
-  aimFromPointer(p) {
+  aimFromPointer(p, out) {
     const rect = this.canvas.getBoundingClientRect();
     this._ndc.x = ((this.pointer.x - rect.left) / rect.width) * 2 - 1;
     this._ndc.y = -((this.pointer.y - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this._ndc, this.camera);
     this._plane.setFromNormalAndCoplanarPoint(p.normal, p.pos);
-    if (this.raycaster.ray.intersectPlane(this._plane, this._hit)) {
-      this._to.copy(this._hit).sub(p.pos).projectOnPlane(p.normal);
-      if (this._to.lengthSq() > 0.05) p.aim.copy(this._to.normalize());
+    if (!this.raycaster.ray.intersectPlane(this._plane, this._hit)) return;
+    this._to.copy(this._hit).sub(p.pos).projectOnPlane(p.normal);
+    if (this._to.lengthSq() > 0.04) out.copy(this._to);
+  }
+
+  steerAim(p, desired, dt) {
+    p.aim.projectOnPlane(p.normal);
+    if (p.aim.lengthSq() < 1e-8) {
+      p.aim.copy(desired);
+      return;
     }
+    p.aim.normalize();
+    const sin = this._axis.crossVectors(p.aim, desired).dot(p.normal);
+    const cos = Math.min(1, Math.max(-1, p.aim.dot(desired)));
+    const ang = Math.atan2(sin, cos);
+    const step = Math.min(16 * dt, Math.max(-16 * dt, ang));
+    if (Math.abs(step) < 1e-5) return;
+    this._q.setFromAxisAngle(p.normal, step);
+    p.aim.applyQuaternion(this._q).normalize();
   }
 
   canFire(p) {
@@ -2062,7 +2077,7 @@ export class Game {
     if (p.index === 0) {
       if (!this.attract && !p.down) {
         this.reticle.visible = true;
-        this._focus.copy(p.pos).addScaledVector(p.aim, 1.7).addScaledVector(p.normal, 0.22);
+        this._focus.copy(p.pos).addScaledVector(p.aim, 3.6).addScaledVector(p.normal, 0.22);
         this.reticle.position.copy(this._focus);
         this.reticle.up.copy(p.screenUp);
         this._hit.copy(this._focus).add(p.normal);
