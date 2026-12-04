@@ -9,7 +9,6 @@ import {
   moveOnSurface,
   randomSurfacePoint,
   buildSurfaceGeometry,
-  updateSurfaceGeometry,
   transportVector,
   tangentBasis,
   initialScreenUp,
@@ -101,6 +100,7 @@ function makePlayer(index) {
     aimStick: false,
     droneAngle: 0,
     snipeCd: 0,
+    kick: new THREE.Vector3(),
     mesh: null,
     droneMesh: null,
     shieldMesh: null,
@@ -112,10 +112,11 @@ export class Game {
     this.canvas = canvas;
     this.sfx = new Sfx();
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setClearColor(0x000000, 1);
+    this.renderer.setClearColor(0x06101c, 1);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x06101c);
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.08, 220);
     this.camera.position.set(0, 26, 8);
     this.quality = 'high';
@@ -153,6 +154,8 @@ export class Game {
 
     this.world = new THREE.Group();
     this.scene.add(this.world);
+    this.sky = this.makeSky();
+    this.scene.add(this.sky);
     this.stars = this.makeStars();
     this.scene.add(this.stars);
 
@@ -241,6 +244,7 @@ export class Game {
     this._nCam = new THREE.Vector3(0, 1, 0);
     this._focus = new THREE.Vector3();
     this._aimWant = new THREE.Vector3();
+    this._flexP = new THREE.Vector3();
     this._best = new THREE.Vector3();
 
     this.enemies = [];
@@ -378,6 +382,50 @@ export class Game {
     this.onPauseChange?.(this.paused);
   }
 
+  makeSky() {
+    const geo = new THREE.SphereGeometry(96, 40, 28);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTime: { value: 0 },
+        uCam: { value: new THREE.Vector3(0, 20, 8) },
+      },
+      vertexShader: `
+        varying vec3 vPos;
+        void main() {
+          vPos = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vPos;
+        uniform float uTime;
+        uniform vec3 uCam;
+        void main() {
+          vec3 dir = normalize(vPos);
+          vec3 cam = normalize(uCam);
+          vec3 side = cross(cam, vec3(0.0, 1.0, 0.0));
+          if (dot(side, side) < 1e-4) side = cross(cam, vec3(1.0, 0.0, 0.0));
+          side = normalize(side);
+          vec3 up = normalize(cross(side, cam));
+          float ang = atan(dot(dir, up), dot(dir, side));
+          float beam = pow(abs(sin(ang * 6.0 + uTime * 0.12)), 5.0);
+          float beam2 = pow(abs(sin(ang * 13.0 - uTime * 0.05)), 12.0);
+          float back = clamp(-dot(dir, cam), 0.0, 1.0);
+          float sideAmt = 1.0 - abs(dot(dir, cam));
+          vec3 col = mix(vec3(0.012, 0.035, 0.09), vec3(0.07, 0.22, 0.55), back * 0.95 + sideAmt * 0.4);
+          col += vec3(0.45, 0.78, 1.0) * (beam * 0.42 + beam2 * 0.7) * (0.28 + back);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.renderOrder = -2;
+    return mesh;
+  }
+
   makeStars() {
     const geo = new THREE.BufferGeometry();
     const arr = new Float32Array(500 * 3);
@@ -458,6 +506,7 @@ export class Game {
     this.surfaceMat.uniforms.uMajor.value.set(Math.max(3, grid[0] / 4), Math.max(2, grid[1] / 4));
 
     const geo = buildSurfaceGeometry(this.surface);
+    this.attachFlex(geo);
     this.field = new THREE.Mesh(geo, this.surfaceMat);
     this.field.frustumCulled = false;
     this.world.add(this.field);
@@ -581,6 +630,7 @@ export class Game {
     this.readSticks();
     this.readInput();
     for (const p of this.players) if (p.active && !p.down) this.updatePlayer(p, dt);
+    for (const p of this.players) if (p.active && !p.down) this.flexImpulse(p.pos, 26 * dt, 1.9);
     for (const p of this.players) if (p.active && !p.down) this.updateDrone(p, dt);
     if (this.zone) this.updateZone(dt);
     if (!this.attract) this.updateRelics(dt);
@@ -688,6 +738,16 @@ export class Game {
       moveOnSurface(this.surface, p.pos, p.moveHeading, 9.5, dt, 'slide');
     } else {
       projectPoint(this.surface, p.pos, p.pos);
+    }
+    if (p.kick.lengthSq() > 0.05) {
+      p.kick.projectOnPlane(this.surface.result.normal);
+      const kickSpeed = Math.min(9, p.kick.length());
+      if (kickSpeed > 0.2) {
+        this._move.copy(p.kick).multiplyScalar(1 / p.kick.length());
+        moveOnSurface(this.surface, p.pos, this._move, kickSpeed, dt, 'slide');
+      }
+      p.kick.multiplyScalar(Math.exp(-12 * dt));
+      if (p.kick.lengthSq() < 0.04) p.kick.set(0, 0, 0);
     }
     transportVector(this._n0, this.surface.result.normal, p.screenUp);
     transportVector(this._n0, this.surface.result.normal, p.aim);
@@ -803,6 +863,9 @@ export class Game {
         radius: 0.14, damage: 1, color: 0xcff8ff, friendly: true, owner: p,
       });
     }
+    p.kick.addScaledVector(p.aim, -4.6);
+    if (p.kick.lengthSq() > 81) p.kick.setLength(9);
+    this.flexImpulse(p.pos, 8, 2.4);
     this.sfx.shoot();
     this.burst(p.pos, 0xcff8ff, 2, 1.2);
   }
@@ -1631,6 +1694,7 @@ export class Game {
     p.lives -= 1;
     this.deaths += 1;
     p.invuln = 2.5;
+    p.kick.set(0, 0, 0);
     this.spawnAway(p.pos, 6);
     p.normal.copy(this.surface.result.normal);
     initialScreenUp(p.normal, p.screenUp);
@@ -1670,6 +1734,7 @@ export class Game {
       : (e.geoms || 0);
     this.dropGeoms(e.pos, gems);
     this.burst(e.pos, e.color || 0xffffff, e.boss ? 26 : 9, e.boss ? 7 : 3.5);
+    this.flexImpulse(e.pos, e.boss ? 16 : 9, e.boss ? 4.2 : 2.8);
     if (e.boss || e.score >= 100) this.sfx.boom(true);
     else this.sfx.boom(false);
     if (player && !this.rules.hardcore && e.score) player.super = Math.min(100, player.super + 1.1);
@@ -2012,9 +2077,7 @@ export class Game {
   }
 
   syncWorld(dt) {
-    if (this.field && (this.surface.type === 'arena' || this.surface.type === 'wave')) {
-      updateSurfaceGeometry(this.surface, this.field.geometry);
-    }
+    this.tickFlex(dt);
     for (const e of this.enemies) this.syncEnemy(e, dt);
     for (const p of this.players) this.syncPlayer(p);
     this.syncInstances();
@@ -2218,8 +2281,81 @@ export class Game {
     } else this.kingRing.visible = false;
   }
 
+  attachFlex(geo) {
+    geo.computeVertexNormals();
+    const pos = geo.attributes.position;
+    geo.userData.rest = new Float32Array(pos.array);
+    geo.userData.restN = new Float32Array(geo.attributes.normal.array);
+    geo.userData.flex = new Float32Array(pos.count);
+    geo.userData.flexV = new Float32Array(pos.count);
+  }
+
+  flexImpulse(point, power, radius) {
+    const geo = this.field?.geometry;
+    const ud = geo?.userData;
+    if (!ud?.rest || !(power > 0) || !(radius > 0)) return;
+    const rest = ud.rest;
+    const vel = ud.flexV;
+    const r2 = radius * radius;
+    for (let i = 0; i < ud.flex.length; i += 1) {
+      const i3 = i * 3;
+      const dx = rest[i3] - point.x;
+      const dy = rest[i3 + 1] - point.y;
+      const dz = rest[i3 + 2] - point.z;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 >= r2) continue;
+      const fall = 1 - Math.sqrt(d2) / radius;
+      vel[i] += power * fall * fall;
+    }
+  }
+
+  tickFlex(dt) {
+    const geo = this.field?.geometry;
+    const ud = geo?.userData;
+    if (!ud?.rest) return;
+    const step = Math.min(0.033, Math.max(0, dt || 0));
+    const pos = geo.attributes.position;
+    if ((this.surface.type === 'arena' || this.surface.type === 'wave') && ud.spec) {
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < ud.flex.length; i += 1) {
+        ud.spec.sample(uv.getX(i), uv.getY(i), this._flexP);
+        const i3 = i * 3;
+        ud.rest[i3] = this._flexP.x;
+        ud.rest[i3 + 1] = this._flexP.y;
+        ud.rest[i3 + 2] = this._flexP.z;
+        pos.array[i3] = this._flexP.x;
+        pos.array[i3 + 1] = this._flexP.y;
+        pos.array[i3 + 2] = this._flexP.z;
+      }
+      geo.computeVertexNormals();
+      ud.restN.set(geo.attributes.normal.array);
+    }
+    const rest = ud.rest;
+    const restN = ud.restN;
+    const flex = ud.flex;
+    const vel = ud.flexV;
+    const k = 42;
+    const damp = 8.2;
+    for (let i = 0; i < flex.length; i += 1) {
+      vel[i] += (-k * flex[i] - damp * vel[i]) * step;
+      flex[i] += vel[i] * step;
+      if (flex[i] > 1.45) flex[i] = 1.45;
+      else if (flex[i] < -0.85) flex[i] = -0.85;
+      const i3 = i * 3;
+      pos.array[i3] = rest[i3] + restN[i3] * flex[i];
+      pos.array[i3 + 1] = rest[i3 + 1] + restN[i3 + 1] * flex[i];
+      pos.array[i3 + 2] = rest[i3 + 2] + restN[i3 + 2] * flex[i];
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+  }
+
   render() {
     this.surfaceMat.uniforms.uCam.value.copy(this.camera.position);
+    if (this.sky) {
+      this.sky.material.uniforms.uTime.value = this.time || 0;
+      this.sky.material.uniforms.uCam.value.copy(this.camera.position);
+    }
     if (this.useBloom) this.composer.render();
     else this.renderer.render(this.scene, this.camera);
   }
